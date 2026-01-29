@@ -175,12 +175,12 @@ class DuplicateDetector:
 class AlipayConverter:
     """支付宝账单转换器"""
 
-    # 交易分类到账户的映射
+    # 交易分类到账户的映射（支付宝）
     CATEGORY_MAPPING = {
-        '餐饮美食': 'Expenses:FoodAndDining',
-        '交通出行': 'Expenses:AutoAndTransport',
-        '购物': 'Expenses:Shopping',
-        '娱乐': 'Expenses:Entertainment',
+        '餐饮美食': 'Expenses:FoodAndDining:Other',
+        '交通出行': 'Expenses:AutoAndTransport:Other',
+        '购物': 'Expenses:Shopping:Other',
+        '娱乐': 'Expenses:Entertainment:Other',
         '医疗健康': 'Expenses:HealthAndFitness',
         '住房缴费': 'Expenses:Housing',
         '生活服务': 'Expenses:Misc',
@@ -231,16 +231,22 @@ class AlipayConverter:
 
                 # 判断收入还是支出
                 trade_type = row['收/支'].strip()
-                is_income = (trade_type == '收入')
 
                 # 获取商品说明和交易分类
                 narration = row['商品说明'].strip()
                 category = row['交易分类'].strip()
 
-                # 额外的收入关键词检测（有些收入可能被错误标记为支出）
-                income_keywords = ['收款', '转账收入', '退款', '报销', '工资', '奖金', '红包', '收益发放', '利息']
-                if any(keyword in narration for keyword in income_keywords):
+                # 判断逻辑：
+                # 1. 如果"收/支"字段是"收入"或"支出"，严格按照该字段判断
+                # 2. 如果是"不计收支"或空值，则使用关键词检测
+                if trade_type == '收入':
                     is_income = True
+                elif trade_type == '支出':
+                    is_income = False
+                else:
+                    # "不计收支"或空值时，使用关键词检测
+                    income_keywords = ['收款', '转账收入', '退款', '报销', '工资', '奖金', '红包', '收益发放', '利息']
+                    is_income = any(keyword in narration for keyword in income_keywords)
 
                 # 检测资产转移交易
                 is_transfer = False
@@ -250,28 +256,28 @@ class AlipayConverter:
                 # 支付宝资产转移关键词（按优先级排序，具体的在前面）
                 transfer_patterns = [
                     # 余额宝转入/转出（银行卡 ↔ 余额宝）
-                    ('余额宝-单次转入', 'Assets:Cash', 'Assets:Bank:ICBC', 'transfer'),
-                    ('余额宝-转入', 'Assets:Cash', 'Assets:Bank:ICBC', 'transfer'),
-                    ('余额宝-转出到银行卡', 'Assets:Bank:ICBC', 'Assets:Cash', 'transfer'),
-                    ('转出到银行卡', 'Assets:Bank:ICBC', 'Assets:Cash', 'transfer'),
+                    ('余额宝-单次转入', 'Assets:Alipay:YeEbao', 'Assets:Bank:ICBC', 'transfer'),
+                    ('余额宝-转入', 'Assets:Alipay:YeEbao', 'Assets:Bank:ICBC', 'transfer'),
+                    ('余额宝-转出到银行卡', 'Assets:Bank:ICBC', 'Assets:Alipay:YeEbao', 'transfer'),
+                    ('转出到银行卡', 'Assets:Bank:ICBC', 'Assets:Alipay:YeEbao', 'transfer'),
 
                     # 黄金相关（优先匹配，避免被通用的"卖出"匹配）
-                    ('华安黄金-买入', 'Assets:Gold', 'Assets:Cash', 'buy'),
-                    ('华安黄金-卖出', 'Assets:Cash', 'Assets:Gold', 'sell'),
-                    ('黄金-买入', 'Assets:Gold', 'Assets:Cash', 'buy'),
-                    ('黄金-卖出', 'Assets:Cash', 'Assets:Gold', 'sell'),
-                    ('存金宝', 'Assets:Gold', 'Assets:Cash', 'buy'),
+                    ('华安黄金-买入', 'Assets:Gold', 'Assets:Alipay:YeEbao', 'buy'),
+                    ('华安黄金-卖出', 'Assets:Alipay:YeEbao', 'Assets:Gold', 'sell'),
+                    ('黄金-买入', 'Assets:Gold', 'Assets:Alipay:YeEbao', 'buy'),
+                    ('黄金-卖出', 'Assets:Alipay:YeEbao', 'Assets:Gold', 'sell'),
+                    ('存金宝', 'Assets:Gold', 'Assets:Alipay:YeEbao', 'buy'),
 
                     # 基金相关
-                    ('蚂蚁财富', 'Assets:Stock', 'Assets:Cash', 'auto'),
-                    ('基金-买入', 'Assets:Stock', 'Assets:Cash', 'buy'),
-                    ('基金-卖出', 'Assets:Cash', 'Assets:Stock', 'sell'),
-                    ('基金-申购', 'Assets:Stock', 'Assets:Cash', 'buy'),
-                    ('基金-赎回', 'Assets:Cash', 'Assets:Stock', 'sell'),
+                    ('蚂蚁财富', 'Assets:Stock', 'Assets:Alipay:YeEbao', 'auto'),
+                    ('基金-买入', 'Assets:Stock', 'Assets:Alipay:YeEbao', 'buy'),
+                    ('基金-卖出', 'Assets:Alipay:YeEbao', 'Assets:Stock', 'sell'),
+                    ('基金-申购', 'Assets:Stock', 'Assets:Alipay:YeEbao', 'buy'),
+                    ('基金-赎回', 'Assets:Alipay:YeEbao', 'Assets:Stock', 'sell'),
 
                     # 转账相关
-                    ('转账到银行卡', 'Assets:Bank:ICBC', 'Assets:Cash', 'transfer'),
-                    ('提现', 'Assets:Bank:ICBC', 'Assets:Cash', 'transfer'),
+                    ('转账到银行卡', 'Assets:Bank:ICBC', 'Assets:Alipay:YeEbao', 'transfer'),
+                    ('提现', 'Assets:Bank:ICBC', 'Assets:Alipay:YeEbao', 'transfer'),
                 ]
 
                 # 排除收益发放（这是收入，不是资产转移）
@@ -309,24 +315,70 @@ class AlipayConverter:
                 if is_transfer:
                     account = target_account
                 else:
-                    account = self.CATEGORY_MAPPING.get(category, 'Expenses:Misc')
-
                     # 如果是收入，使用收入账户
                     if is_income:
-                        if '理财' in narration or '利息' in narration or '收益' in narration:
-                            account = 'Income:InterestIncome'
+                        # 利息/理财收益细分
+                        if '余额宝' in narration and ('收益' in narration or '利息' in narration):
+                            account = 'Income:InterestIncome:YuEBao'
+                        elif '理财' in narration or '收益' in narration or '利息' in narration:
+                            if '银行' in narration:
+                                account = 'Income:InterestIncome:Bank'
+                            else:
+                                account = 'Income:InterestIncome:Investment'
+                        # 工资
                         elif '工资' in narration:
                             account = 'Income:Paycheck'
+                        # 奖金细分
+                        elif '年终奖' in narration:
+                            account = 'Income:Bonus:YearEnd'
+                        elif '绩效' in narration or '季度奖' in narration:
+                            account = 'Income:Bonus:Performance'
                         elif '奖金' in narration or '红包' in narration:
-                            account = 'Income:Bonus'
+                            account = 'Income:Bonus:Other'
+                        # 退款
                         elif '退款' in narration:
                             account = 'Income:ReturnedPurchase'
+                        # 报销
+                        elif '报销' in narration:
+                            account = 'Income:Reimbursement'
+                        # 其他收入
                         else:
                             account = 'Income:Reimbursement'
+                    else:
+                        # 支出账户细分
+                        # 交通出行细分
+                        if '地铁' in narration or '轨道交通' in narration:
+                            account = 'Expenses:AutoAndTransport:Subway'
+                        elif '公交' in narration:
+                            account = 'Expenses:AutoAndTransport:Bus'
+                        elif '滴滴' in narration or '打车' in narration or '网约车' in narration or '出租车' in narration:
+                            account = 'Expenses:AutoAndTransport:Taxi'
+                        elif '加油' in narration or '中国石油' in narration or '中国石化' in narration:
+                            account = 'Expenses:AutoAndTransport:Gas'
+                        elif '停车' in narration:
+                            account = 'Expenses:AutoAndTransport:Parking'
+                        # 餐饮细分
+                        elif '美团外卖' in narration or '美团订单' in narration:
+                            account = 'Expenses:FoodAndDining:MeiTuan'
+                        elif '餐厅' in narration or '饭店' in narration or '食堂' in narration or category == '餐饮美食':
+                            account = 'Expenses:FoodAndDining:Restaurant'
+                        # 购物细分
+                        elif '京东' in narration or 'JD' in narration:
+                            account = 'Expenses:Shopping:JD'
+                        elif '淘宝' in narration or '天猫' in narration:
+                            account = 'Expenses:Shopping:Taobao'
+                        # 娱乐/运动细分
+                        elif '羽毛球' in narration or '球馆' in narration:
+                            account = 'Expenses:Entertainment:Badminton'
+                        elif '徒步' in narration or '登山' in narration or '户外' in narration:
+                            account = 'Expenses:Entertainment:Hiking'
+                        # 使用分类映射作为默认
+                        else:
+                            account = self.CATEGORY_MAPPING.get(category, 'Expenses:Misc')
 
                     # 支付宝普通交易：如果不是资产转移，设置从余额宝扣款/入账
                     if not is_transfer:
-                        source_account = 'Assets:Cash'  # 余额宝
+                        source_account = 'Assets:Alipay:YeEbao'  # 使用细分后的支付宝余额宝账户
 
                 # 创建交易记录
                 payee = f"【支付宝】{narration[:20]}"  # 限制长度
@@ -385,12 +437,12 @@ class AlipayConverter:
 class WechatConverter:
     """微信账单转换器"""
 
-    # 交易类型到账户的映射
+    # 交易类型到账户的映射（微信）
     CATEGORY_MAPPING = {
-        '餐饮': 'Expenses:FoodAndDining',
-        '交通': 'Expenses:AutoAndTransport',
-        '购物': 'Expenses:Shopping',
-        '娱乐': 'Expenses:Entertainment',
+        '餐饮': 'Expenses:FoodAndDining:Other',
+        '交通': 'Expenses:AutoAndTransport:Other',
+        '购物': 'Expenses:Shopping:Other',
+        '娱乐': 'Expenses:Entertainment:Other',
         '医疗': 'Expenses:HealthAndFitness',
         '住房': 'Expenses:Housing',
         '生活': 'Expenses:Misc',
@@ -454,27 +506,27 @@ class WechatConverter:
 
                 # 检测资产转移交易（微信）
                 is_transfer = False
-                source_account = 'Assets:Bank:ICBC'  # 微信默认从银行卡扣款
+                source_account = 'Assets:WeChat:Balance'  # 微信默认从微信余额扣款
                 target_account = None
 
                 # 微信资产转移关键词（微信的理财和转账较少，主要是转账）
                 if '转账' in narration or '转账' in merchant:
                     if is_income:
-                        # 收到转账：银行卡增加
-                        target_account = 'Assets:Bank:ICBC'
-                        source_account = 'Assets:Bank:ICBC'  # 这里用同一个账户，实际会被 Equity 替代
+                        # 收到转账：微信余额增加
+                        target_account = 'Assets:WeChat:Balance'
+                        source_account = 'Assets:WeChat:Balance'  # 这里用同一个账户，实际会被 Equity 替代
                         is_transfer = False  # 转账收入不算资产转移，算收入
                     else:
-                        # 转出：银行卡减少
+                        # 转出：微信余额减少
                         is_transfer = False  # 转账支出也不算资产转移
                 elif '提现' in narration:
-                    # 提现到银行卡（从零钱到银行卡）
+                    # 提现到银行卡（从微信零钱到银行卡）
                     target_account = 'Assets:Bank:ICBC'
-                    source_account = 'Assets:Cash'
+                    source_account = 'Assets:WeChat:Balance'
                     is_transfer = True
                 elif '充值' in narration:
-                    # 充值零钱（从银行卡到零钱）
-                    target_account = 'Assets:Cash'
+                    # 充值零钱（从银行卡到微信零钱）
+                    target_account = 'Assets:WeChat:Balance'
                     source_account = 'Assets:Bank:ICBC'
                     is_transfer = True
 
@@ -482,21 +534,58 @@ class WechatConverter:
                 if is_transfer:
                     account = target_account
                 else:
-                    # 简单分类
-                    account = 'Expenses:Misc'
-                    if '滴滴' in merchant or '高德' in merchant or '出行' in narration:
-                        account = 'Expenses:AutoAndTransport'
-                    elif '美团' in merchant or '饿了么' in merchant or '餐' in narration:
-                        account = 'Expenses:FoodAndDining'
-                    elif is_income:
-                        if '理财' in narration or '利息' in narration:
-                            account = 'Income:InterestIncome'
+                    # 如果是收入，使用收入账户
+                    if is_income:
+                        # 微信转账收入
+                        if '转账' in narration or '转账' in merchant:
+                            account = 'Income:WeChat:Transfer'
+                        # 微信红包收入
+                        elif '红包' in narration or '红包' in merchant:
+                            account = 'Income:WeChat:RedPacket'
+                        # 利息/理财收益
+                        elif '理财' in narration or '利息' in narration or '收益' in narration:
+                            account = 'Income:InterestIncome:Investment'
+                        # 退款
+                        elif '退款' in narration:
+                            account = 'Income:ReturnedPurchase'
+                        # 其他收入
                         else:
                             account = 'Income:Reimbursement'
+                    else:
+                        # 支出账户细分
+                        # 交通出行细分
+                        if '地铁' in narration or '轨道交通' in narration:
+                            account = 'Expenses:AutoAndTransport:Subway'
+                        elif '公交' in narration:
+                            account = 'Expenses:AutoAndTransport:Bus'
+                        elif '滴滴' in merchant or '滴滴' in narration or '高德' in merchant or '打车' in narration or '网约车' in narration:
+                            account = 'Expenses:AutoAndTransport:Taxi'
+                        elif '加油' in narration or '中国石油' in narration or '中国石化' in narration:
+                            account = 'Expenses:AutoAndTransport:Gas'
+                        elif '停车' in narration:
+                            account = 'Expenses:AutoAndTransport:Parking'
+                        # 餐饮细分
+                        elif '美团外卖' in merchant or '美团外卖' in narration:
+                            account = 'Expenses:FoodAndDining:MeiTuan'
+                        elif '美团' in merchant or '饿了么' in merchant or '餐' in narration:
+                            account = 'Expenses:FoodAndDining:Restaurant'
+                        # 购物细分
+                        elif '京东' in merchant or '京东' in narration:
+                            account = 'Expenses:Shopping:JD'
+                        elif '淘宝' in merchant or '天猫' in merchant:
+                            account = 'Expenses:Shopping:Taobao'
+                        # 娱乐/运动细分
+                        elif '羽毛球' in narration or '球馆' in narration:
+                            account = 'Expenses:Entertainment:Badminton'
+                        elif '徒步' in narration or '登山' in narration or '户外' in narration:
+                            account = 'Expenses:Entertainment:Hiking'
+                        # 默认分类
+                        else:
+                            account = 'Expenses:Misc'
 
-                    # 微信普通消费：如果不是资产转移且不是收入，设置从银行卡扣款
+                    # 微信普通消费：如果不是资产转移且不是收入，设置从微信余额扣款
                     if not is_transfer and not is_income:
-                        source_account = 'Assets:Bank:ICBC'
+                        source_account = 'Assets:WeChat:Balance'
 
                 # 创建交易记录
                 payee = f"【微信支付】{merchant}"
